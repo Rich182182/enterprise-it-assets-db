@@ -1,83 +1,90 @@
-# База даних обліку комп’ютерної техніки підприємства (`enterprise_it_assets`)
+# Enterprise IT Assets Management Database (`enterprise_it_assets`)
 
-Реляційна база даних у **PostgreSQL** (схема `it_assets`), розроблена в межах курсової роботи з дисципліни «Бази даних» (**Варіант 170**). Система автоматизує повний життєвий цикл ІТ-активів підприємства: від надходження на склад і закріплення за працівниками до сервісного обслуговування, списання та незмінного аудиту змін.
+A relational database implemented in **PostgreSQL** (schema `it_assets`) for managing the full lifecycle of enterprise computer hardware. Developed as coursework for the **Databases** course (**Variant 170**).
 
-- **Автор:** Євген Вербицький (група Б-121-24-1-ПІ, НУ КАІ)
-- **СУБД:** PostgreSQL 15+
-- **Схема БД:** `it_assets`
+* **Author:** Yevhen Verbytskyi (Group B-121-24-1-PI, Kyiv Aviation Institute)
+* **DBMS:** PostgreSQL 15+
+* **Target Schema:** `it_assets`
 
 ---
 
-## Структура репозиторію
+## Repository Structure
 
 ```text
 Computer_DB/
-├── 01_schema.sql                 # DDL: створення схеми it_assets, 10 таблиць (3НФ), обмежень PK/FK/UNIQUE/CHECK
-├── 02_seed_data.sql              # DML: початкове наповнення довідників, техніки, закріплень та історії ТО
-├── 03_queries_views.sql          # Аналітичні запити та представлення (VIEW) для звітності й інвентаризації
-├── 04_logic_security.sql         # Бізнес-логіка PL/pgSQL (функції, процедури, тригери) та рольова модель (RBAC)
-├── 05_tests.sql                  # Комплекс із 14 автоматизованих транзакційних тестів (BEGIN ... ROLLBACK)
-├── 06_performance_benchmark.sql  # Покривні індекси (INCLUDE) та порівняння планів EXPLAIN (ANALYZE, BUFFERS)
-├── enterprise_it_assets.dump     # Бінарна резервна копія БД (pg_dump -Fc) для швидкого відновлення
-└── README.md                     # Документація проєкту
+├── 01_schema.sql                 # DDL: schema definition, 10 normalized tables (3NF), PK/FK/UNIQUE/CHECK constraints
+├── 02_seed_data.sql              # DML: initial reference data, asset inventory, assignments, and maintenance logs
+├── 03_queries_views.sql          # Analytical queries and database views (VIEW) for inventory reporting
+├── 04_logic_security.sql         # PL/pgSQL functions, stored procedures, triggers, and RBAC security model
+├── 05_tests.sql                  # Automated transactional test suite (14 test scenarios)
+├── 06_performance_benchmark.sql  # Covering indexes (INCLUDE) and EXPLAIN (ANALYZE, BUFFERS) execution benchmarks
+├── enterprise_it_assets.dump     # Binary database backup (pg_dump -Fc) for rapid deployment
+└── README.md                     # Project documentation
 ```
 
 ---
 
-## Архітектура бази даних (10 таблиць у 3НФ)
+## Database Architecture (10 Tables in 3NF)
 
-Модель даних нормалізована до **3-ї нормальної форми (3НФ)** і поділена на 4 логічні домени:
+The schema is normalized to the **Third Normal Form (3NF)** to eliminate data redundancy and prevent update anomalies. Entities are organized into four functional domains:
 
-1. **Довідники та організаційна структура:**
-   - `departments` — підрозділи підприємства;
-   - `locations` — кабінети, склади та сервісні приміщення;
-   - `employees` — працівники та ІТ-інженери із зазначенням посад і статусу активності;
-   - `equipment_models` — каталог моделей та категорій комп’ютерної техніки.
-2. **Ядро обліку активів:**
-   - `computers` — основний реєстр одиниць техніки (інвентарні/серійні номери, поточний статус, вартість, дати введення);
-   - `hardware_specs` — детальні апаратні специфікації комп’ютерів (зв’язок `1:1` із `computers`);
-   - `peripherals` — периферійне обладнання (монітори, док-станції, маніпулятори) з прив’язкою до робочих місць.
-3. **Операційний облік та сервіс:**
-   - `equipment_assignments` — історія видачі та повернення техніки працівникам;
-   - `maintenance_records` — журнал технічного обслуговування та ремонтних робіт.
-4. **Контроль та безпека:**
-   - `equipment_audit_log` — захищений журнал аудиту всіх змін даних (`OLD` / `NEW`, автор зміни, часова мітка).
+### 1. Reference & Organizational Data
+* `departments` — Organizational units within the enterprise.
+* `locations` — Physical offices, storage rooms, and service facilities.
+* `employees` — Personnel directory, job roles, IT qualification flags, and employment status.
+* `equipment_models` — Standardized catalog of hardware categories and manufacturer models.
 
----
+### 2. Core Asset Inventory
+* `computers` — Primary registry of computing units (inventory tags, serial numbers, lifecycle status, acquisition cost, commissioning dates).
+* `hardware_specs` — Detailed technical specifications (`1:1` relationship with `computers`).
+* `peripherals` — Peripheral devices (monitors, docking stations, input devices) linked to workstations or employees.
 
-## Бізнес-логіка, безпека та оптимізація
+### 3. Operations & Maintenance
+* `equipment_assignments` — Historical and active records of hardware allocation and return by employees.
+* `maintenance_records` — Log of preventive maintenance, diagnostics, and hardware repairs.
 
-- **Інкапсуляція операцій (`PL/pgSQL`):**
-  - **Функція призначення техніки** — перевіряє доступність пристрою (статус «На складі») та активність працівника, створює запис в `equipment_assignments` і атомарно змінює статус техніки на «В експлуатації».
-  - **Процедура повернення техніки** — закриває активне закріплення та переводить пристрій у статус «На складі» або «На обслуговуванні» залежно від технічного стану.
-- **Тригерний захист:**
-  - Контроль коректності переходів між статусами техніки (`BEFORE UPDATE`).
-  - Перевірка наявності ІТ-кваліфікації у працівника при призначенні відповідальним за ремонт/ТО (`BEFORE INSERT/UPDATE`).
-  - Автоматичне журналювання всіх DML-операцій у `equipment_audit_log` (`AFTER INSERT/UPDATE/DELETE`).
-- **Рольова модель доступу (`RBAC`):**
-  - `it_specialist` — операційна робота з технікою, ремонтами та виклик функцій/процедур руху активів (`EXECUTE`), без права видалення записів або прямого втручання в `equipment_audit_log`.
-  - `dept_auditor` — доступ виключно для читання (`SELECT`) усіх таблиць і журналу аудиту.
-- **Оптимізація запитів:**
-  - Впроваджено покривні індекси (`CREATE INDEX ... INCLUDE (...)`), що дозволяють рушію PostgreSQL виконувати ключові вибірки за планом `Index Only Scan` без звернення до сторінок таблиці (`Heap Fetches: 0`).
+### 4. Audit & Compliance
+* `equipment_audit_log` — Immutable audit trail recording all data modifications (`OLD` / `NEW` states, executing database user, operation type, and timestamp).
 
 ---
 
-## Інструкція з розгортання та запуску
+## Business Logic, Security, and Optimization
 
-### Варіант 1. Швидке відновлення з дампу (`pg_restore`)
+### Procedural Encapsulation (`PL/pgSQL`)
+* **Asset Assignment Function:** Validates that the target unit has an available status (`in_stock`) and the employee is active, inserts a new record into `equipment_assignments`, and atomically updates the asset status to `in_use`.
+* **Asset Return Stored Procedure:** Closes the active assignment record with a return timestamp and transitions the asset status to either `in_stock` or `maintenance` based on its inspected technical condition.
 
-1. Створіть порожню базу даних у PostgreSQL:
+### Trigger-Enforced Integrity
+* **State Transition Validation (`BEFORE UPDATE`):** Prevents invalid lifecycle state transitions (e.g., assigning decommissioned hardware or bypassing assignment records).
+* **Technician Qualification Verification (`BEFORE INSERT / UPDATE`):** Ensures that only employees with verified IT engineering credentials are assigned to maintenance and repair records.
+* **Automated Audit Logging (`AFTER INSERT / UPDATE / DELETE`):** Captures row-level changes across core operational tables and writes immutable entries to `equipment_audit_log`.
+
+### Role-Based Access Control (`RBAC`)
+Implemented according to the **Principle of Least Privilege**:
+* `it_specialist` — Granted `SELECT`, `INSERT`, and `UPDATE` on operational tables and `EXECUTE` privileges on assignment/return routines. Explicitly denied `DELETE` privileges and direct write access to `equipment_audit_log`.
+* `dept_auditor` — Restricted to read-only (`SELECT`) access across all tables and views, including `equipment_audit_log`.
+
+### Query Optimization
+* **Covering Indexes (`CREATE INDEX ... INCLUDE (...)`):** Created on high-frequency lookup columns (asset status, inventory numbers, assigned employees) to enable `Index Only Scan` execution plans with zero heap fetches (`Heap Fetches: 0`), verified via `EXPLAIN (ANALYZE, BUFFERS)`.
+
+---
+
+## Deployment Instructions
+
+### Option 1: Restore from Binary Dump (`pg_restore`)
+
+1. Create an empty target database:
    ```bash
    psql -U postgres -c "CREATE DATABASE enterprise_it_assets;"
    ```
-2. Відновіть структуру, дані, логіку та ролі з файлу `enterprise_it_assets.dump`:
+2. Restore the complete schema, data, routines, and roles:
    ```bash
    pg_restore -U postgres -d enterprise_it_assets --no-owner --role=postgres enterprise_it_assets.dump
    ```
 
-### Варіант 2. Покрокове розгортання з SQL-скриптів (`psql`)
+### Option 2: Sequential Execution of SQL Scripts (`psql`)
 
-Виконайте скрипти у суворій послідовності від `01` до `06`:
+Create the database and execute the scripts in strict numerical order:
 
 ```bash
 psql -U postgres -c "CREATE DATABASE enterprise_it_assets;"
@@ -91,12 +98,12 @@ psql -U postgres -d enterprise_it_assets -f 06_performance_benchmark.sql
 
 ---
 
-## Верифікація та тестування
+## Verification & Testing
 
-Файл `05_tests.sql` містить **14 автоматизованих тестових сценаріїв**, обгорнутих у транзакцію `BEGIN ... ROLLBACK` (після завершення перевірки тестові зміни автоматично відкочуються, залишаючи БД чистою):
+The file `05_tests.sql` executes **14 automated test scenarios** inside a transactional block (`BEGIN ... ROLLBACK`), ensuring database state remains unaltered after verification:
 
-- **Тести 1–5:** позитивні сценарії видачі, обслуговування та повернення обладнання.
-- **Тести 6–10:** негативні сценарії (спроба видачі зайнятої або списаної техніки, призначення ТО працівнику без ІТ-кваліфікації, порушення `CHECK`-обмежень).
-- **Тести 11–14:** перевірка автоматичного запису в `equipment_audit_log` та блокування несанкціонованих дій для ролей `dept_auditor` і `it_specialist`.
+* **Scenarios 1–5 (Positive Workflows):** Hardware registration, assignment to active staff, maintenance logging by qualified IT engineers, and asset return.
+* **Scenarios 6–10 (Negative Cases & Constraints):** Rejection of unavailable/decommissioned asset assignments, rejection of unauthorized maintenance personnel, and enforcement of `CHECK` constraints.
+* **Scenarios 11–14 (Audit & RBAC Enforcement):** Verification of automatic `equipment_audit_log` entries, blocking write operations for `dept_auditor`, and blocking audit log tampering for `it_specialist`.
 
-Очікуваний результат виконання `05_tests.sql`: **`14 / 14 — ALL PASSED`**.
+Expected execution output: `14 / 14 — ALL PASSED`.
